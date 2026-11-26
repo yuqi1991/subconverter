@@ -730,6 +730,18 @@ std::string proxyToClash(std::vector<Proxy> &nodes, const std::string &base_conf
 
     proxyToClash(nodes, yamlnode, extra_proxy_group, clashR, ext);
 
+    if(!ext.sub_dns.empty() && !ext.nodelist)
+    {
+        try
+        {
+            yamlnode["dns"] = YAML::Load(ext.sub_dns);
+        }
+        catch (std::exception &e)
+        {
+            writeLog(0, std::string("Failed to apply subscription DNS: ") + e.what(), LOG_LEVEL_WARNING);
+        }
+    }
+
     if(ext.nodelist)
         return YAML::Dump(yamlnode);
 

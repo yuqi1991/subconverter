@@ -28,6 +28,7 @@ struct extra_settings
     bool sort_flag = false;
     bool filter_deprecated = false;
     bool clash_new_field_name = false;
+    std::string sub_dns; // YAML text of the subscription's own "dns" section; merged into Clash output when non-empty
     bool clash_script = false;
     std::string surge_ssr_path;
     std::string managed_config_prefix;

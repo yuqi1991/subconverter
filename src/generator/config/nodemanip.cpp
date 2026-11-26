@@ -22,6 +22,28 @@ extern Settings global;
 
 bool applyMatcher(const std::string &rule, std::string &real_rule, const Proxy &node);
 
+// Keep the first "dns" section of a Clash-format subscription (as YAML text) when the caller asked for it.
+static void extractSubDns(parse_settings &parse_set, const std::string &content)
+{
+    if(!parse_set.sub_dns || !parse_set.sub_dns->empty())
+        return;
+    if(!startsWith(content, "dns:") && content.find("\ndns:") == std::string::npos)
+        return;
+    try
+    {
+        YAML::Node subyaml = YAML::Load(content);
+        if(subyaml.IsMap() && subyaml["dns"].IsMap())
+        {
+            *parse_set.sub_dns = YAML::Dump(subyaml["dns"]);
+            writeLog(0, "Found DNS section in subscription.", LOG_LEVEL_INFO);
+        }
+    }
+    catch (std::exception &e)
+    {
+        writeLog(0, std::string("Failed to read DNS section from subscription: ") + e.what(), LOG_LEVEL_WARNING);
+    }
+}
+
 int explodeConf(const std::string &filepath, std::vector<Proxy> &nodes)
 {
     return explodeConfContent(fileGet(filepath), nodes);
@@ -165,6 +187,7 @@ int addNodes(std::string link, std::vector<Proxy> &allNodes, int groupID, parse_
                 writeLog(LOG_TYPE_ERROR, "Invalid subscription: '" + link + "'!");
                 return -1;
             }
+            extractSubDns(parse_set, strSub);
             if(startsWith(strSub, "ssd://"))
             {
                 getSubInfoFromSSD(strSub, subInfo);
@@ -198,6 +221,7 @@ int addNodes(std::string link, std::vector<Proxy> &allNodes, int groupID, parse_
             writeLog(LOG_TYPE_ERROR, "Invalid configuration file!");
             return -1;
         }
+        extractSubDns(parse_set, fileGet(link));
         if(startsWith(strSub, "ssd://"))
         {
             getSubInfoFromSSD(strSub, subInfo);

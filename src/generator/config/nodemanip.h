@@ -22,6 +22,7 @@ struct parse_settings
     RegexMatchConfigs *stream_rules = nullptr;
     RegexMatchConfigs *time_rules = nullptr;
     std::string *sub_info = nullptr;
+    std::string *sub_dns = nullptr; // when non-null, receives the first "dns" section found in a Clash subscription (YAML text)
     bool authorized = false;
     string_icase_map *request_header = nullptr;
 #ifndef NO_JS_RUNTIME

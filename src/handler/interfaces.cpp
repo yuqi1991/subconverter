@@ -616,6 +616,12 @@ std::string subconverter(RESPONSE_CALLBACK_ARGS)
     parse_set.time_rules = &time_temp;
     parse_set.sub_info = &subInfo;
     parse_set.authorized = authorized;
+    if(argTarget == "clash" || argTarget == "clashr")
+    {
+        tribool argSubDns = getUrlArg(argument, "sub_dns");
+        if(argSubDns.get(false))
+            parse_set.sub_dns = &ext.sub_dns;
+    }
     if(!argCustomUserAgent.empty())
         request.headers["User-Agent"] = argCustomUserAgent;
     parse_set.request_header = &request.headers;
