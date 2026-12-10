@@ -129,7 +129,9 @@ bool applyMatcher(const std::string &rule, std::string &real_rule, const Proxy &
         {ProxyType::SOCKS5,       "SOCKS5"},
         {ProxyType::WireGuard,    "WIREGUARD"},
         {ProxyType::Hysteria,     "HYSTERIA"},
-        {ProxyType::Hysteria2,    "HYSTERIA2"}
+        {ProxyType::Hysteria2,    "HYSTERIA2"},
+        {ProxyType::AnyTLS,       "ANYTLS"},
+        {ProxyType::VLESS,        "VLESS"}
     };
     if(startsWith(rule, "!!GROUP="))
     {
@@ -587,6 +589,61 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
                 singleproxy["alpn"] = x.Alpn;
             if(!scv.is_undef())
                 singleproxy["skip-cert-verify"] = scv.get();
+            break;
+        case ProxyType::VLESS:
+            singleproxy["type"] = "vless";
+            singleproxy["uuid"] = x.UserId;
+            singleproxy["tls"] = x.TLSSecure;
+            if(!scv.is_undef())
+                singleproxy["skip-cert-verify"] = scv.get();
+            if(!x.Flow.empty())
+                singleproxy["flow"] = x.Flow;
+            if(!x.ServerName.empty())
+                singleproxy["servername"] = x.ServerName;
+            if(!x.ClientFingerprint.empty())
+                singleproxy["client-fingerprint"] = x.ClientFingerprint;
+            if(!x.Alpn.empty())
+                singleproxy["alpn"] = x.Alpn;
+            if(!x.PacketEncoding.empty())
+                singleproxy["packet-encoding"] = x.PacketEncoding;
+            if(!x.PublicKey.empty())
+            {
+                singleproxy["reality-opts"]["public-key"] = x.PublicKey;
+                if(!x.ShortId.empty())
+                    singleproxy["reality-opts"]["short-id"] = x.ShortId;
+            }
+            switch(hash_(x.TransferProtocol))
+            {
+            case "tcp"_hash:
+                break;
+            case "ws"_hash:
+                singleproxy["network"] = x.TransferProtocol;
+                singleproxy["ws-opts"]["path"] = x.Path.empty() ? "/" : x.Path;
+                if(!x.Host.empty())
+                    singleproxy["ws-opts"]["headers"]["Host"] = x.Host;
+                if(!x.Edge.empty())
+                    singleproxy["ws-opts"]["headers"]["Edge"] = x.Edge;
+                break;
+            case "http"_hash:
+                singleproxy["network"] = x.TransferProtocol;
+                singleproxy["http-opts"]["method"] = "GET";
+                singleproxy["http-opts"]["path"].push_back(x.Path.empty() ? "/" : x.Path);
+                if(!x.Host.empty())
+                    singleproxy["http-opts"]["headers"]["Host"].push_back(x.Host);
+                break;
+            case "h2"_hash:
+                singleproxy["network"] = x.TransferProtocol;
+                singleproxy["h2-opts"]["path"] = x.Path.empty() ? "/" : x.Path;
+                if(!x.Host.empty())
+                    singleproxy["h2-opts"]["host"].push_back(x.Host);
+                break;
+            case "grpc"_hash:
+                singleproxy["network"] = x.TransferProtocol;
+                singleproxy["grpc-opts"]["grpc-service-name"] = x.Path;
+                break;
+            default:
+                continue;
+            }
             break;
         default:
             continue;
@@ -1173,6 +1230,45 @@ std::string proxyToSingle(std::vector<Proxy> &nodes, int types, extra_settings &
             if(!vmess)
                 continue;
             proxyStr = "vmess://" + base64Encode(vmessLinkConstruct(remark, hostname, port, faketype, id, aid, transproto, path, host, tlssecure ? "tls" : ""));
+            break;
+        case ProxyType::VLESS:
+            if(!vmess)
+                continue;
+            proxyStr = "vless://" + id + "@" + hostname + ":" + port + "?encryption=" + (x.EncryptMethod.empty() ? "none" : urlEncode(x.EncryptMethod)) + "&type=" + urlEncode(transproto.empty() ? "tcp" : transproto);
+            if(!x.PublicKey.empty())
+            {
+                proxyStr += "&security=reality&pbk=" + urlEncode(x.PublicKey);
+                if(!x.ShortId.empty())
+                    proxyStr += "&sid=" + urlEncode(x.ShortId);
+            }
+            else if(tlssecure)
+            {
+                proxyStr += "&security=tls";
+            }
+            else
+            {
+                proxyStr += "&security=none";
+            }
+            if(!x.Flow.empty())
+                proxyStr += "&flow=" + urlEncode(x.Flow);
+            if(!x.ServerName.empty())
+                proxyStr += "&sni=" + urlEncode(x.ServerName);
+            if(!x.ClientFingerprint.empty())
+                proxyStr += "&fp=" + urlEncode(x.ClientFingerprint);
+            if(!host.empty())
+                proxyStr += "&host=" + urlEncode(host);
+            if(!path.empty())
+            {
+                if(transproto == "grpc")
+                    proxyStr += "&serviceName=" + urlEncode(path);
+                else
+                    proxyStr += "&path=" + urlEncode(path);
+            }
+            if(!x.Alpn.empty())
+                proxyStr += "&alpn=" + urlEncode(join(x.Alpn, ","));
+            if(!x.AllowInsecure.is_undef() && x.AllowInsecure.get())
+                proxyStr += "&allowInsecure=1";
+            proxyStr += "#" + urlEncode(remark);
             break;
         case ProxyType::Trojan:
             if(!trojan)
@@ -2552,6 +2648,56 @@ void proxyToSingBox(std::vector<Proxy> &nodes, rapidjson::Document &json, std::v
                 proxy.AddMember("tls", tls, allocator);
                 break;
             }
+            case ProxyType::VLESS:
+            {
+                addSingBoxCommonMembers(proxy, x, "vless", allocator);
+                proxy.AddMember("uuid", rapidjson::StringRef(x.UserId.c_str()), allocator);
+                if (!x.Flow.empty())
+                    proxy.AddMember("flow", rapidjson::StringRef(x.Flow.c_str()), allocator);
+                if (!x.PacketEncoding.empty())
+                    proxy.AddMember("packet_encoding", rapidjson::StringRef(x.PacketEncoding.c_str()), allocator);
+
+                auto transport = buildSingBoxTransport(x, allocator);
+                if (!transport.ObjectEmpty())
+                    proxy.AddMember("transport", transport, allocator);
+
+                if (x.TLSSecure || !x.PublicKey.empty())
+                {
+                    rapidjson::Value tls(rapidjson::kObjectType);
+                    tls.AddMember("enabled", true, allocator);
+                    if (!x.ServerName.empty())
+                        tls.AddMember("server_name", rapidjson::StringRef(x.ServerName.c_str()), allocator);
+                    else if (!x.Host.empty())
+                        tls.AddMember("server_name", rapidjson::StringRef(x.Host.c_str()), allocator);
+                    if (!scv.is_undef())
+                        tls.AddMember("insecure", scv.get(), allocator);
+                    if (!x.Alpn.empty())
+                    {
+                        rapidjson::Value alpn(rapidjson::kArrayType);
+                        for (const auto &a : x.Alpn)
+                            alpn.PushBack(rapidjson::Value(a.c_str(), allocator), allocator);
+                        tls.AddMember("alpn", alpn, allocator);
+                    }
+                    if (!x.ClientFingerprint.empty())
+                    {
+                        rapidjson::Value utls(rapidjson::kObjectType);
+                        utls.AddMember("enabled", true, allocator);
+                        utls.AddMember("fingerprint", rapidjson::StringRef(x.ClientFingerprint.c_str()), allocator);
+                        tls.AddMember("utls", utls, allocator);
+                    }
+                    if (!x.PublicKey.empty())
+                    {
+                        rapidjson::Value reality(rapidjson::kObjectType);
+                        reality.AddMember("enabled", true, allocator);
+                        reality.AddMember("public_key", rapidjson::StringRef(x.PublicKey.c_str()), allocator);
+                        if (!x.ShortId.empty())
+                            reality.AddMember("short_id", rapidjson::StringRef(x.ShortId.c_str()), allocator);
+                        tls.AddMember("reality", reality, allocator);
+                    }
+                    proxy.AddMember("tls", tls, allocator);
+                }
+                break;
+            }
             case ProxyType::HTTP:
             case ProxyType::HTTPS:
             {
@@ -2571,7 +2717,7 @@ void proxyToSingBox(std::vector<Proxy> &nodes, rapidjson::Document &json, std::v
             default:
                 continue;
         }
-        if (x.TLSSecure)
+        if (x.TLSSecure && !proxy.HasMember("tls"))
         {
             rapidjson::Value tls(rapidjson::kObjectType);
             tls.AddMember("enabled", true, allocator);

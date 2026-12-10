@@ -71,6 +71,25 @@ void vmessConstruct(Proxy &node, const std::string &group, const std::string &re
     node.TLSSecure = tls == "tls";
 }
 
+static void vlessConstruct(Proxy &node, const std::string &group, const std::string &remarks, const std::string &add, const std::string &port, const std::string &id, const std::string &net, const std::string &path, const std::string &host, const std::string &edge, bool tls, const std::string &sni, const std::string &flow, const std::string &public_key, const std::string &short_id, const std::string &client_fp, const string_array &alpn, const std::string &packet_encoding, const std::string &encryption, tribool udp, tribool tfo, tribool scv, tribool tls13, const std::string &underlying_proxy)
+{
+    commonConstruct(node, ProxyType::VLESS, group, remarks, add, port, udp, tfo, scv, tls13, underlying_proxy);
+    node.UserId = id;
+    node.TransferProtocol = net.empty() ? "tcp" : net;
+    node.Host = trim(host);
+    node.Path = path.empty() ? "" : trim(path);
+    node.Edge = edge;
+    node.TLSSecure = tls;
+    node.ServerName = sni;
+    node.Flow = flow;
+    node.PublicKey = public_key;
+    node.ShortId = short_id;
+    node.ClientFingerprint = client_fp;
+    node.Alpn = alpn;
+    node.PacketEncoding = packet_encoding;
+    node.EncryptMethod = encryption;
+}
+
 void ssrConstruct(Proxy &node, const std::string &group, const std::string &remarks, const std::string &server, const std::string &port, const std::string &protocol, const std::string &method, const std::string &obfs, const std::string &password, const std::string &obfsparam, const std::string &protoparam, tribool udp, tribool tfo, tribool scv,const std::string& underlying_proxy)
 {
     commonConstruct(node, ProxyType::ShadowsocksR, group, remarks, server, port, udp, tfo, scv, tribool(), underlying_proxy);
@@ -1111,6 +1130,7 @@ void explodeClash(Node yamlnode, std::vector<Proxy> &nodes)
     std::string obfs_password, cwnd; //hysteria2
     string_array dns_server;
     string_array anytls_alpn;
+    std::string flow, short_id, client_fp, packet_encoding, encryption; //vless
     tribool udp, tfo, scv;
     Node singleproxy;
     uint32_t index = nodes.size();
@@ -1185,6 +1205,81 @@ void explodeClash(Node yamlnode, std::vector<Proxy> &nodes)
                 singleproxy["alpn"] >>= anytls_alpn;
             anytlsConstruct(node, group, ps, server, port, password, sni, anytls_alpn, udp, tfo, scv, underlying_proxy);
             break;
+        case "vless"_hash:
+        {
+            group = VLESS_DEFAULT_GROUP;
+            id.clear();
+            path.clear();
+            host.clear();
+            edge.clear();
+            sni.clear();
+            flow.clear();
+            public_key.clear();
+            short_id.clear();
+            client_fp.clear();
+            packet_encoding.clear();
+            encryption.clear();
+
+            singleproxy["uuid"] >>= id;
+            singleproxy["flow"] >>= flow;
+            singleproxy["packet-encoding"] >>= packet_encoding;
+            singleproxy["encryption"] >>= encryption;
+            net = singleproxy["network"].IsDefined() ? safe_as<std::string>(singleproxy["network"]) : "tcp";
+            if(singleproxy["servername"].IsDefined())
+                singleproxy["servername"] >>= sni;
+            else if(singleproxy["sni"].IsDefined())
+                singleproxy["sni"] >>= sni;
+            if(singleproxy["client-fingerprint"].IsDefined())
+                singleproxy["client-fingerprint"] >>= client_fp;
+            else if(singleproxy["fingerprint"].IsDefined())
+                singleproxy["fingerprint"] >>= client_fp;
+            if(singleproxy["alpn"].IsDefined())
+                singleproxy["alpn"] >>= anytls_alpn;
+            if(singleproxy["reality-opts"].IsDefined())
+            {
+                singleproxy["reality-opts"]["public-key"] >>= public_key;
+                singleproxy["reality-opts"]["short-id"] >>= short_id;
+            }
+            if(tfo.is_undef() && singleproxy["tfo"].IsDefined())
+                tfo = safe_as<std::string>(singleproxy["tfo"]);
+            if(underlying_proxy.empty() && singleproxy["dialer-proxy"].IsDefined())
+                singleproxy["dialer-proxy"] >>= underlying_proxy;
+
+            switch(hash_(net))
+            {
+            case "http"_hash:
+                if(singleproxy["http-opts"]["path"].IsDefined() && singleproxy["http-opts"]["path"].IsSequence() && singleproxy["http-opts"]["path"].size() > 0)
+                    singleproxy["http-opts"]["path"][0] >>= path;
+                if(singleproxy["http-opts"]["headers"]["Host"].IsDefined() && singleproxy["http-opts"]["headers"]["Host"].IsSequence() && singleproxy["http-opts"]["headers"]["Host"].size() > 0)
+                    singleproxy["http-opts"]["headers"]["Host"][0] >>= host;
+                break;
+            case "ws"_hash:
+                if(singleproxy["ws-opts"].IsDefined())
+                {
+                    path = singleproxy["ws-opts"]["path"].IsDefined() ? safe_as<std::string>(singleproxy["ws-opts"]["path"]) : "/";
+                    singleproxy["ws-opts"]["headers"]["Host"] >>= host;
+                    singleproxy["ws-opts"]["headers"]["Edge"] >>= edge;
+                }
+                else
+                {
+                    path = singleproxy["ws-path"].IsDefined() ? safe_as<std::string>(singleproxy["ws-path"]) : "/";
+                    singleproxy["ws-headers"]["Host"] >>= host;
+                    singleproxy["ws-headers"]["Edge"] >>= edge;
+                }
+                break;
+            case "h2"_hash:
+                singleproxy["h2-opts"]["path"] >>= path;
+                if(singleproxy["h2-opts"]["host"].IsDefined() && singleproxy["h2-opts"]["host"].IsSequence() && singleproxy["h2-opts"]["host"].size() > 0)
+                    singleproxy["h2-opts"]["host"][0] >>= host;
+                break;
+            case "grpc"_hash:
+                singleproxy["grpc-opts"]["grpc-service-name"] >>= path;
+                break;
+            }
+            bool vless_tls = safe_as<std::string>(singleproxy["tls"]) == "true" || !public_key.empty();
+            vlessConstruct(node, group, ps, server, port, id, net, path, host, edge, vless_tls, sni, flow, public_key, short_id, client_fp, anytls_alpn, packet_encoding, encryption, udp, tfo, scv, tribool(), underlying_proxy);
+            break;
+        }
         case "ss"_hash:
             group = SS_DEFAULT_GROUP;
 
@@ -2464,12 +2559,101 @@ int explodeConfContent(const std::string &content, std::vector<Proxy> &nodes)
     return !nodes.empty();
 }
 
+static void explodeVless(std::string vless, Proxy &node)
+{
+    std::string server, port, id, net = "tcp", path, host, sni, flow, pbk, sid, fp, packet_encoding, encryption, remarks, addition;
+    string_array alpn;
+    tribool scv;
+    vless = vless.substr(8);
+
+    string_size pos = vless.find('#');
+    if(pos != std::string::npos)
+    {
+        remarks = urlDecode(vless.substr(pos + 1));
+        vless.erase(pos);
+    }
+
+    pos = vless.find('?');
+    if(pos != std::string::npos)
+    {
+        addition = vless.substr(pos + 1);
+        vless.erase(pos);
+    }
+
+    if(vless.find('@') == std::string::npos)
+        return;
+    pos = vless.find('@');
+    id = urlDecode(vless.substr(0, pos));
+    std::string hostport = vless.substr(pos + 1);
+    if(!hostport.empty() && hostport.back() == '/')
+        hostport.pop_back();
+
+    if(!hostport.empty() && hostport.front() == '[')
+    {
+        string_size end_bracket = hostport.find(']');
+        if(end_bracket == std::string::npos)
+            return;
+        server = hostport.substr(1, end_bracket - 1);
+        if(end_bracket + 1 < hostport.size() && hostport[end_bracket + 1] == ':')
+            port = hostport.substr(end_bracket + 2);
+    }
+    else
+    {
+        string_size colon = hostport.rfind(':');
+        if(colon == std::string::npos)
+            return;
+        server = hostport.substr(0, colon);
+        port = hostport.substr(colon + 1);
+    }
+
+    if(server.empty() || port.empty() || port == "0" || id.empty())
+        return;
+
+    std::string type_arg = getUrlArg(addition, "type");
+    if(!type_arg.empty())
+        net = type_arg;
+    std::string security = getUrlArg(addition, "security");
+    sni = urlDecode(getUrlArg(addition, "sni"));
+    host = urlDecode(getUrlArg(addition, "host"));
+    path = urlDecode(getUrlArg(addition, "path"));
+    if(net == "grpc")
+    {
+        std::string svc = urlDecode(getUrlArg(addition, "serviceName"));
+        if(!svc.empty())
+            path = svc;
+    }
+    flow = urlDecode(getUrlArg(addition, "flow"));
+    pbk = urlDecode(getUrlArg(addition, "pbk"));
+    sid = urlDecode(getUrlArg(addition, "sid"));
+    fp = urlDecode(getUrlArg(addition, "fp"));
+    packet_encoding = urlDecode(getUrlArg(addition, "packetEncoding"));
+    encryption = urlDecode(getUrlArg(addition, "encryption"));
+    std::string alpn_arg = urlDecode(getUrlArg(addition, "alpn"));
+    if(!alpn_arg.empty())
+        alpn = split(alpn_arg, ",");
+    std::string insecure_arg = getUrlArg(addition, "allowInsecure");
+    if(insecure_arg.empty())
+        insecure_arg = getUrlArg(addition, "insecure");
+    if(insecure_arg == "1" || insecure_arg == "true")
+        scv = true;
+    else if(insecure_arg == "0" || insecure_arg == "false")
+        scv = false;
+
+    bool tls = (security == "tls" || security == "reality" || !pbk.empty());
+    if(remarks.empty())
+        remarks = server + ":" + port;
+
+    vlessConstruct(node, VLESS_DEFAULT_GROUP, remarks, server, port, id, net, path, host, "", tls, sni, flow, pbk, sid, fp, alpn, packet_encoding, encryption, tribool(), tribool(), scv, tribool(), "");
+}
+
 void explode(const std::string &link, Proxy &node)
 {
     if(startsWith(link, "ssr://"))
         explodeSSR(link, node);
     else if(startsWith(link, "vmess://") || startsWith(link, "vmess1://"))
         explodeVmess(link, node);
+    else if(startsWith(link, "vless://"))
+        explodeVless(link, node);
     else if(startsWith(link, "ss://"))
         explodeSS(link, node);
     else if(startsWith(link, "socks://") || startsWith(link, "https://t.me/socks") || startsWith(link, "tg://socks"))
