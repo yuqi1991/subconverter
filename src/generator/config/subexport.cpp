@@ -681,9 +681,118 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
         yamlnode["Proxy"] = proxies;
 
 
-    std::set<std::string> generated_group_names;
+    struct PendingClashGroup
+    {
+        const ProxyGroupConfig *config = nullptr;
+        std::vector<std::pair<std::string, bool>> entries; // (name, is_direct_ref)
+        bool add_direct = false;
+        bool alive = true;
+    };
+
+    std::set<std::string> node_names;
+    for(const Proxy &node : nodelist)
+        node_names.insert(node.Remark);
+
+    std::vector<PendingClashGroup> pending_groups;
+    pending_groups.reserve(extra_proxy_group.size());
+    std::set<std::string> alive_group_names;
+
     for(const ProxyGroupConfig &x : extra_proxy_group)
     {
+        switch(x.Type)
+        {
+        case ProxyGroupType::Select:
+        case ProxyGroupType::Relay:
+        case ProxyGroupType::LoadBalance:
+        case ProxyGroupType::Smart:
+        case ProxyGroupType::URLTest:
+        case ProxyGroupType::Fallback:
+            break;
+        default:
+            continue;
+        }
+
+        PendingClashGroup pg;
+        pg.config = &x;
+        pg.add_direct = x.Type != ProxyGroupType::Fallback
+            && !isBackupProxyGroup(x.Name)
+            && !isSubscriptionNodeGroup(x);
+
+        string_array filtered_nodelist;
+        for(const auto &y : x.Proxies)
+        {
+            if(startsWith(y, "[]"))
+            {
+                std::string target = y.substr(2);
+                filtered_nodelist.emplace_back(target);
+                pg.entries.emplace_back(std::move(target), true);
+            }
+            else if(startsWith(y, "script:") && ext.authorized)
+            {
+                groupGenerate(y, nodelist, filtered_nodelist, true, ext);
+                pg.entries.clear();
+                for(const auto &item : filtered_nodelist)
+                    pg.entries.emplace_back(item, false);
+            }
+            else
+            {
+                size_t prev_size = filtered_nodelist.size();
+                groupGenerate(y, nodelist, filtered_nodelist, true, ext);
+                for(size_t i = prev_size; i < filtered_nodelist.size(); ++i)
+                    pg.entries.emplace_back(filtered_nodelist[i], false);
+            }
+        }
+
+        alive_group_names.insert(x.Name);
+        pending_groups.emplace_back(std::move(pg));
+    }
+
+    auto isValidDirectRef = [&](const std::string &name) -> bool
+    {
+        return isClashBuiltinPolicy(name)
+            || alive_group_names.find(name) != alive_group_names.end()
+            || node_names.find(name) != node_names.end();
+    };
+
+    bool changed = true;
+    while(changed)
+    {
+        changed = false;
+        for(PendingClashGroup &pg : pending_groups)
+        {
+            if(!pg.alive)
+                continue;
+            bool has_entry = false;
+            for(const auto &entry : pg.entries)
+            {
+                if(!entry.second || isValidDirectRef(entry.first))
+                {
+                    has_entry = true;
+                    break;
+                }
+            }
+            if(!has_entry && pg.config->UsingProvider.empty() && !pg.add_direct)
+            {
+                pg.alive = false;
+                changed = true;
+            }
+        }
+        if(changed)
+        {
+            alive_group_names.clear();
+            for(const PendingClashGroup &pg : pending_groups)
+            {
+                if(pg.alive)
+                    alive_group_names.insert(pg.config->Name);
+            }
+        }
+    }
+
+    for(const PendingClashGroup &pg : pending_groups)
+    {
+        if(!pg.alive)
+            continue;
+        const ProxyGroupConfig &x = *pg.config;
         YAML::Node singlegroup;
         string_array filtered_nodelist;
 
@@ -720,22 +829,17 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
         if(!x.DisableUdp.is_undef())
             singlegroup["disable-udp"] = x.DisableUdp.get();
 
-        const bool add_direct = x.Type != ProxyGroupType::Fallback
-            && !isBackupProxyGroup(x.Name)
-            && !isSubscriptionNodeGroup(x);
-        for(const auto& y : x.Proxies)
+        for(const auto &entry : pg.entries)
         {
-            if(startsWith(y, "[]") && !isClashBuiltinPolicy(y.substr(2))
-                && generated_group_names.find(y.substr(2)) == generated_group_names.end())
-                continue;
-            groupGenerate(y, nodelist, filtered_nodelist, true, ext);
+            if(!entry.second || isValidDirectRef(entry.first))
+                filtered_nodelist.emplace_back(entry.first);
         }
 
         if(!x.UsingProvider.empty())
             singlegroup["use"] = x.UsingProvider;
         else
         {
-            if(filtered_nodelist.empty() && add_direct)
+            if(filtered_nodelist.empty() && pg.add_direct)
                 filtered_nodelist.emplace_back("DIRECT");
         }
         if(filtered_nodelist.empty() && x.UsingProvider.empty())
@@ -759,7 +863,6 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
         }
         if(!replace_flag)
             original_groups.push_back(singlegroup);
-        generated_group_names.insert(x.Name);
     }
 
     if(group_compact)
