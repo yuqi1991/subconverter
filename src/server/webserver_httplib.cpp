@@ -141,8 +141,10 @@ int WebServer::start_web_server_multi(listener_args *args)
             allowed.pop_back();
             res.status = 200;
             res.set_header("Access-Control-Allow-Methods", allowed);
-            res.set_header("Access-Control-Allow-Origin", "*");
-            res.set_header("Access-Control-Allow-Headers", "Content-Type,Authorization");
+            if (!res.has_header("Access-Control-Allow-Origin"))
+                res.set_header("Access-Control-Allow-Origin", "*");
+            if (!res.has_header("Access-Control-Allow-Headers"))
+                res.set_header("Access-Control-Allow-Headers", "Content-Type,Authorization");
         }
         else
         {
