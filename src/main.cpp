@@ -8,6 +8,7 @@
 
 #include "config/ruleset.h"
 #include "handler/interfaces.h"
+#include "handler/slots.h"
 #include "handler/webget.h"
 #include "handler/settings.h"
 #include "script/cron.h"
@@ -273,6 +274,16 @@ int main(int argc, char *argv[])
     webServer.append_response("GET", "/getprofile", "text/plain;charset=utf-8", getProfile);
 
     webServer.append_response("GET", "/render", "text/plain;charset=utf-8", renderTemplate);
+
+    webServer.append_response("GET", "/slot", "text/plain;charset=utf-8", getSlotContent);
+
+    webServer.append_response("HEAD", "/slot", "text/plain", getSlotContent);
+
+    webServer.append_response("GET", "/slots", "application/json;charset=utf-8", listSlots);
+
+    webServer.append_response("POST", "/slots", "application/json;charset=utf-8", upsertSlot);
+
+    webServer.append_response("DELETE", "/slots", "application/json;charset=utf-8", deleteSlot);
 
     if(!global.APIMode)
     {
